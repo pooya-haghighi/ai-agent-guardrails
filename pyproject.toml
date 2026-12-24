@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-agent-guardrails"
+version = "0.1.0"
+description = "Zero-dependency guardrails for AI agents: JSON output validation, PII/secret redaction, English+Persian prompt-injection heuristics. No API key, no network."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Pooya Haghighi" }]
+keywords = ["ai-agent", "llm", "guardrails", "prompt-injection", "pii", "redaction", "json-validation", "persian"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
