@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-agent-guardrails"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zero-dependency guardrails for AI agents: JSON output validation, PII/secret redaction, English+Persian prompt-injection heuristics. No API key, no network."
 readme = "README.md"
 requires-python = ">=3.10"
