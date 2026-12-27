@@ -19,11 +19,17 @@
 
 [English README](README.md)
 
+- **اسکنر خط فرمان (نسخهٔ ۰٫۳)**: همان محافظ‌ها بدون نوشتن کد پایتون، برای
+  اسکریپت و CI؛ گزارش JSON، کد خروجی مشخص (۰ سالم، ۱ یافته، ۲ خطای ورودی) و
+  بدون تکرار رمزها در گزارش.
+
 ## اجرا
 
 ```bash
 PYTHONPATH=src python3 examples/demo.py
 PYTHONPATH=src python3 -m unittest discover -s tests -v
+PYTHONPATH=src python3 -m ai_agent_guardrails scan --json "متن برای بررسی"
+PYTHONPATH=src python3 -m ai_agent_guardrails tool-call --tool shell --args '{"command": "ls -la"}'
 ```
 
 ## محدودیت صادقانه

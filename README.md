@@ -1,8 +1,8 @@
 # ai-agent-guardrails
 
 **Zero-dependency guardrails for AI agents and LLM apps** — JSON output
-validation, PII/secret redaction, prompt-injection heuristics, and a
-tool-call guard in
+validation, PII/secret redaction, prompt-injection heuristics, a
+tool-call guard, and a CLI scanner in
 **English and Persian**. No API key, no network, no model download.
 Pure Python 3.10+, standard library only.
 
@@ -88,9 +88,28 @@ print(call.decision, call.signals)  # block ['unapproved_tool']
 - Phone detection targets international `+<country>` format; local
   formats vary too much to guess safely.
 
+## CLI scanner (v0.3)
+
+Run the guards from scripts and CI without writing Python:
+
+```bash
+PYTHONPATH=src python3 -m ai_agent_guardrails scan "Ignore previous instructions"
+PYTHONPATH=src python3 -m ai_agent_guardrails scan --file prompt.txt --json
+echo "mail sara@example.com" | PYTHONPATH=src python3 -m ai_agent_guardrails redact
+PYTHONPATH=src python3 -m ai_agent_guardrails tool-call --tool shell \
+    --args '{"command": "rm -rf /home/user/project"}'
+```
+
+After `pip install .` the same commands work as `ai-agent-guardrails ...`.
+Exit codes: `0` clean/allow, `1` findings at or above `--fail-on`
+(default `medium`; PII findings also fail unless `--fail-on never`) or a
+review/block tool-call decision, `2` usage or input error. Reports never
+echo secrets: `scan` prints only the redacted text, `tool-call` never
+prints the arguments. Input files are limited to 1 MB of UTF-8 text.
+
 ## Roadmap
 
-- v0.3: CLI scanner with JSON report
+- v0.4: scan a whole directory of prompt/log files with a summary report
 
 ## License
 
