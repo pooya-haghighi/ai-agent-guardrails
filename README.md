@@ -2,7 +2,7 @@
 
 **Zero-dependency guardrails for AI agents and LLM apps** — JSON output
 validation, PII/secret redaction, prompt-injection heuristics, a
-tool-call guard, and a CLI scanner in
+tool-call guard, and a CLI + directory scanner in
 **English and Persian**. No API key, no network, no model download.
 Pure Python 3.10+, standard library only.
 
@@ -107,9 +107,27 @@ review/block tool-call decision, `2` usage or input error. Reports never
 echo secrets: `scan` prints only the redacted text, `tool-call` never
 prints the arguments. Input files are limited to 1 MB of UTF-8 text.
 
+## Directory scan (v0.4)
+
+Scan a whole folder of prompt/log files in one CI step:
+
+```bash
+PYTHONPATH=src python3 -m ai_agent_guardrails scan-dir ./prompts --json
+PYTHONPATH=src python3 -m ai_agent_guardrails scan-dir ./logs --ext log,txt
+```
+
+Recursive and deterministic; hidden folders (`.git`, `.venv`) and
+symlinks are skipped, oversized/non-UTF-8 files are reported as
+skipped with a reason instead of crashing, and `--max-files`
+(default 1000) caps the run honestly. The report lists only flagged
+files (path, level, signals, PII kinds) plus summary counts — file
+contents and secret values are never printed. Same exit codes and
+`--fail-on` rules as `scan`. In Python: `scan_directory(path)`
+returns the same summary as data.
+
 ## Roadmap
 
-- v0.4: scan a whole directory of prompt/log files with a summary report
+- v0.5: SARIF output for GitHub code scanning
 
 ## License
 
