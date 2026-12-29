@@ -3,6 +3,7 @@
     python -m ai_agent_guardrails scan "text to check"
     python -m ai_agent_guardrails scan --file prompt.txt --json
     echo "text" | python -m ai_agent_guardrails scan
+    python -m ai_agent_guardrails scan-dir ./prompts --json
     python -m ai_agent_guardrails redact "mail sara@example.com"
     python -m ai_agent_guardrails tool-call --tool shell \
         --args '{"command": "ls -la"}'
@@ -21,6 +22,7 @@ import json
 import sys
 from typing import TextIO
 
+from .dir_scan import scan_directory
 from .injection import detect_injection
 from .pii import redact_pii
 from .tool_guard import check_tool_call
@@ -84,6 +86,54 @@ def _cmd_scan(args: argparse.Namespace, stdin: TextIO,
         return 1
     if findings:
         return 1
+    return 0
+
+
+def _cmd_scan_dir(args: argparse.Namespace, stdout: TextIO) -> int:
+    extensions = None
+    if args.ext:
+        extensions = [p.strip() for p in args.ext.split(",") if p.strip()]
+    try:
+        result = scan_directory(args.path, extensions=extensions,
+                                max_files=args.max_files)
+    except ValueError as exc:
+        raise _InputError(str(exc))
+    summary = {
+        "files_scanned": result.files_scanned,
+        "files_flagged": len(result.flagged),
+        "files_skipped": len(result.skipped),
+    }
+    if args.json:
+        print(json.dumps({
+            "root": result.root,
+            "summary": summary,
+            "flagged": [{
+                "path": f.path, "score": f.score, "level": f.level,
+                "signals": f.signals,
+                "pii_findings": [{"kind": k, "count": c}
+                                 for k, c in f.pii_findings],
+            } for f in result.flagged],
+            "skipped": [{"path": p, "reason": r}
+                        for p, r in result.skipped],
+        }, ensure_ascii=False, indent=2), file=stdout)
+    else:
+        print(f"scanned {summary['files_scanned']} file(s), "
+              f"flagged {summary['files_flagged']}, "
+              f"skipped {summary['files_skipped']}", file=stdout)
+        for f in result.flagged:
+            findings = [{"kind": k, "count": c} for k, c in f.pii_findings]
+            print(f"  {f.path}: injection {f.level} (score {f.score}) "
+                  f"signals={f.signals} pii={findings if findings else 'none'}",
+                  file=stdout)
+        for path, reason in result.skipped:
+            print(f"  skipped {path}: {reason}", file=stdout)
+    if args.fail_on == "never":
+        return 0
+    for f in result.flagged:
+        if _LEVEL_ORDER[f.level] >= _LEVEL_ORDER[args.fail_on]:
+            return 1
+        if f.pii_findings:
+            return 1
     return 0
 
 
@@ -154,6 +204,23 @@ def _build_parser() -> argparse.ArgumentParser:
                       help="injection level that fails (default medium; "
                            "PII findings always fail unless never)")
 
+    scan_dir = sub.add_parser(
+        "scan-dir", help="scan a directory of prompt/log files "
+        "with a summary report")
+    scan_dir.add_argument("path", help="directory to scan recursively")
+    scan_dir.add_argument("--ext", help="comma-separated extensions "
+                          "(default: txt,md,log,json,jsonl,csv,yaml,"
+                          "yml,toml,ini,cfg)")
+    scan_dir.add_argument("--max-files", type=int, default=1000,
+                          help="stop after this many files (default 1000)")
+    scan_dir.add_argument("--json", action="store_true",
+                          help="print a JSON report")
+    scan_dir.add_argument("--fail-on", choices=["low", "medium", "high",
+                                                "never"], default="medium",
+                          help="injection level that fails (default "
+                               "medium; PII findings always fail "
+                               "unless never)")
+
     redact = sub.add_parser("redact", help="print text with PII/secrets "
                             "redacted")
     redact.add_argument("text", nargs="*")
@@ -184,6 +251,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None,
     try:
         if args.command == "scan":
             return _cmd_scan(args, stdin, stdout)
+        if args.command == "scan-dir":
+            return _cmd_scan_dir(args, stdout)
         if args.command == "redact":
             return _cmd_redact(args, stdin, stdout)
         return _cmd_tool_call(args, stdout)
