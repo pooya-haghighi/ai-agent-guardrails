@@ -6,6 +6,7 @@ from ai_agent_guardrails import (
     extract_json,
     redact_pii,
     scan_directory,
+    to_sarif,
     validate_json,
 )
 
@@ -65,6 +66,17 @@ def main() -> None:
               f"skipped {len(result.skipped)}")
         for f in result.flagged:
             print(f"  {f.path}: {f.level} {f.signals} pii={f.pii_findings}")
+
+        print("\n== 6) Experimental SARIF report (GitHub upload not yet verified) ==")
+        sarif = to_sarif(result)
+        run = sarif["runs"][0]
+        print(f"SARIF {sarif['version']}: "
+              f"{len(run['tool']['driver']['rules'])} rule(s), "
+              f"{len(run['results'])} result(s)")
+        for res in run["results"]:
+            uri = res["locations"][0]["physicalLocation"][
+                "artifactLocation"]["uri"]
+            print(f"  [{res['level']:7}] {res['ruleId']} -> {uri}")
 
 
 if __name__ == "__main__":
