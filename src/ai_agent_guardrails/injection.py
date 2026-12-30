@@ -19,6 +19,9 @@ class InjectionResult:
     score: int
     level: str  # "low" | "medium" | "high"
     signals: list[str] = field(default_factory=list)
+    # (signal, character offset) for every occurrence, in text order.
+    # Offsets only — matched text is never stored.
+    matches: list[tuple[str, int]] = field(default_factory=list)
 
 
 # (signal name, weight, pattern)
@@ -91,10 +94,15 @@ def detect_injection(text: str) -> InjectionResult:
         raise TypeError("detect_injection expects a string")
     score = 0
     matched: list[str] = []
+    matches: list[tuple[str, int]] = []
     for name, weight, pattern in _SIGNALS:
-        if pattern.search(text):
+        found = [m.start() for m in pattern.finditer(text)]
+        if found:
             score += weight
             matched.append(name)
+            matches.extend((name, offset) for offset in found)
+    matches.sort(key=lambda item: item[1])
     score = min(score, 100)
     level = "high" if score >= 60 else "medium" if score >= 30 else "low"
-    return InjectionResult(score=score, level=level, signals=matched)
+    return InjectionResult(score=score, level=level, signals=matched,
+                           matches=matches)

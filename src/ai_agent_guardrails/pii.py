@@ -52,6 +52,33 @@ def _luhn_ok(digits: str) -> bool:
     return total % 10 == 0
 
 
+def find_pii_matches(text: str) -> list[tuple[str, int]]:
+    """Return (kind, character offset) for every PII/secret match.
+
+    Same patterns and order as :func:`redact_pii`; a span claimed by an
+    earlier, more specific pattern is not reported again. Offsets only —
+    matched values are never returned.
+    """
+    if not isinstance(text, str):
+        raise TypeError("find_pii_matches expects a string")
+    claimed: list[tuple[int, int]] = []
+    matches: list[tuple[str, int]] = []
+    for kind, pattern in _PATTERNS:
+        for match in pattern.finditer(text):
+            if kind == "credit_card":
+                digits = re.sub(r"\D", "", match.group(0))
+                if not (13 <= len(digits) <= 19 and _luhn_ok(digits)):
+                    continue
+            start, end = match.span()
+            if any(start < c_end and c_start < end
+                   for c_start, c_end in claimed):
+                continue
+            claimed.append((start, end))
+            matches.append((kind, start))
+    matches.sort(key=lambda item: item[1])
+    return matches
+
+
 def redact_pii(text: str) -> RedactionResult:
     """Replace detected PII/secrets with ``[REDACTED:<kind>]``."""
     if not isinstance(text, str):
