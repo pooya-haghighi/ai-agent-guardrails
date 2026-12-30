@@ -158,9 +158,31 @@ as every other report — no snippets, no line hashes, and a
 secret-shaped file name is redacted in the report. In Python:
 `to_sarif(scan_directory(path))` returns the SARIF log as a dict.
 
+## Baseline for known findings (v0.6)
+
+Adopting `scan-dir` in CI on an existing folder should not fail
+forever on findings the team already reviewed. Record them once,
+then fail only on new or extra findings:
+
+```bash
+PYTHONPATH=src python3 -m ai_agent_guardrails scan-dir ./prompts \
+    --write-baseline baseline.json
+PYTHONPATH=src python3 -m ai_agent_guardrails scan-dir ./prompts \
+    --baseline baseline.json --json
+```
+
+The baseline stores only relative path, rule name and count per
+finding — never file content or secret values, and a secret-shaped
+file name is redacted. An extra occurrence of a baselined rule in
+the same file, or any finding in a new file, still fails. In
+Python: `apply_baseline(scan_directory(path), baseline)`. Honest
+limit: a baseline is a review record, not a security boundary —
+anyone who can edit it can hide findings, so keep it in code
+review like any other config, and re-review it when it grows.
+
 ## Roadmap
 
-- v0.6: verify the SARIF upload in a real GitHub Security tab, then
+- v0.7: verify the SARIF upload in a real GitHub Security tab, then
   drop the experimental label
 
 ## License
