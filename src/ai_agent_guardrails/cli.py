@@ -24,6 +24,7 @@ import sys
 from typing import TextIO
 
 from . import __version__
+from .baseline import apply_baseline, make_baseline
 from .dir_scan import scan_directory
 from .injection import detect_injection
 from .pii import redact_pii
@@ -92,7 +93,27 @@ def _cmd_scan(args: argparse.Namespace, stdin: TextIO,
     return 0
 
 
+def _load_baseline(path: str):
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(MAX_INPUT_BYTES + 1)
+    except OSError as exc:
+        raise _InputError(
+            f"cannot read baseline file: {exc.strerror or exc}")
+    if len(raw) > MAX_INPUT_BYTES:
+        raise _InputError(
+            f"baseline file too large (limit {MAX_INPUT_BYTES} bytes)")
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise _InputError("baseline file is not valid JSON")
+
+
 def _cmd_scan_dir(args: argparse.Namespace, stdout: TextIO) -> int:
+    if args.write_baseline and (args.baseline or args.json or args.sarif):
+        raise _InputError(
+            "--write-baseline cannot combine with --baseline, "
+            "--json or --sarif")
     extensions = None
     if args.ext:
         extensions = [p.strip() for p in args.ext.split(",") if p.strip()]
@@ -101,6 +122,24 @@ def _cmd_scan_dir(args: argparse.Namespace, stdout: TextIO) -> int:
                                 max_files=args.max_files)
     except ValueError as exc:
         raise _InputError(str(exc))
+    if args.write_baseline:
+        baseline = make_baseline(result)
+        try:
+            with open(args.write_baseline, "w", encoding="utf-8") as fh:
+                json.dump(baseline, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+        except OSError as exc:
+            raise _InputError(
+                f"cannot write baseline file: {exc.strerror or exc}")
+        print(f"baseline written: {len(baseline['entries'])} file(s) "
+              f"with reviewed findings", file=stdout)
+        return 0
+    if args.baseline:
+        try:
+            result = apply_baseline(result,
+                                    _load_baseline(args.baseline))
+        except ValueError as exc:
+            raise _InputError(f"invalid baseline: {exc}")
     summary = {
         "files_scanned": result.files_scanned,
         "files_flagged": len(result.flagged),
@@ -230,6 +269,12 @@ def _build_parser() -> argparse.ArgumentParser:
                           help="injection level that fails (default "
                                "medium; PII findings always fail "
                                "unless never)")
+    scan_dir.add_argument("--baseline", metavar="FILE",
+                          help="suppress findings recorded in this "
+                               "baseline JSON file")
+    scan_dir.add_argument("--write-baseline", metavar="FILE",
+                          help="write current findings as a baseline "
+                               "JSON file and exit 0")
 
     redact = sub.add_parser("redact", help="print text with PII/secrets "
                             "redacted")
