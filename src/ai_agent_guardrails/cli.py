@@ -4,6 +4,7 @@
     python -m ai_agent_guardrails scan --file prompt.txt --json
     echo "text" | python -m ai_agent_guardrails scan
     python -m ai_agent_guardrails scan-dir ./prompts --json
+    python -m ai_agent_guardrails scan-dir ./prompts --sarif > report.sarif
     python -m ai_agent_guardrails redact "mail sara@example.com"
     python -m ai_agent_guardrails tool-call --tool shell \
         --args '{"command": "ls -la"}'
@@ -22,9 +23,11 @@ import json
 import sys
 from typing import TextIO
 
+from . import __version__
 from .dir_scan import scan_directory
 from .injection import detect_injection
 from .pii import redact_pii
+from .sarif import to_sarif
 from .tool_guard import check_tool_call
 
 MAX_INPUT_BYTES = 1_000_000
@@ -103,7 +106,10 @@ def _cmd_scan_dir(args: argparse.Namespace, stdout: TextIO) -> int:
         "files_flagged": len(result.flagged),
         "files_skipped": len(result.skipped),
     }
-    if args.json:
+    if args.sarif:
+        print(json.dumps(to_sarif(result, tool_version=__version__),
+                         ensure_ascii=False, indent=2), file=stdout)
+    elif args.json:
         print(json.dumps({
             "root": result.root,
             "summary": summary,
@@ -213,8 +219,12 @@ def _build_parser() -> argparse.ArgumentParser:
                           "yml,toml,ini,cfg)")
     scan_dir.add_argument("--max-files", type=int, default=1000,
                           help="stop after this many files (default 1000)")
-    scan_dir.add_argument("--json", action="store_true",
-                          help="print a JSON report")
+    report = scan_dir.add_mutually_exclusive_group()
+    report.add_argument("--json", action="store_true",
+                        help="print a JSON report")
+    report.add_argument("--sarif", action="store_true",
+                        help="print a SARIF 2.1.0 report for GitHub "
+                             "code scanning")
     scan_dir.add_argument("--fail-on", choices=["low", "medium", "high",
                                                 "never"], default="medium",
                           help="injection level that fails (default "

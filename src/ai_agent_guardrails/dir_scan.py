@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .injection import detect_injection
-from .pii import redact_pii
+from .pii import find_pii_matches, redact_pii
 
 DEFAULT_EXTENSIONS = frozenset({
     ".txt", ".md", ".log", ".json", ".jsonl", ".csv",
@@ -32,6 +32,11 @@ class FileScan:
     level: str  # "low" | "medium" | "high"
     signals: list[str] = field(default_factory=list)
     pii_findings: list[tuple[str, int]] = field(default_factory=list)
+    # (signal, line, column) / (kind, line, column), 1-based, per
+    # occurrence. Locations only — matched text is never stored.
+    signal_locations: list[tuple[str, int, int]] = field(
+        default_factory=list)
+    pii_locations: list[tuple[str, int, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -40,6 +45,12 @@ class DirScanResult:
     files_scanned: int = 0
     flagged: list[FileScan] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)
+
+
+def _line_column(text: str, offset: int) -> tuple[int, int]:
+    line = text.count("\n", 0, offset) + 1
+    column = offset - text.rfind("\n", 0, offset)
+    return line, column
 
 
 def _normalise_extensions(extensions) -> frozenset[str]:
@@ -114,5 +125,13 @@ def scan_directory(root, *, extensions=None, max_files: int = 1000,
             result.flagged.append(FileScan(
                 path=rel, score=risk.score, level=risk.level,
                 signals=risk.signals, pii_findings=findings,
+                signal_locations=[
+                    (signal, *_line_column(text, offset))
+                    for signal, offset in risk.matches
+                ],
+                pii_locations=[
+                    (kind, *_line_column(text, offset))
+                    for kind, offset in find_pii_matches(text)
+                ],
             ))
     return result
