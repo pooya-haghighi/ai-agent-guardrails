@@ -125,9 +125,43 @@ contents and secret values are never printed. Same exit codes and
 `--fail-on` rules as `scan`. In Python: `scan_directory(path)`
 returns the same summary as data.
 
+## SARIF output (v0.5, experimental)
+
+Emit directory-scan findings as a SARIF 2.1.0 report for any SARIF
+viewer, or for upload to GitHub code scanning. The report validates
+against the official SARIF schema and each result carries its real
+line and column, but it has not yet been verified in a real GitHub
+Security tab — treat the GitHub integration as experimental until
+that upload test is done:
+
+```bash
+PYTHONPATH=src python3 -m ai_agent_guardrails scan-dir ./prompts --sarif > report.sarif
+```
+
+```yaml
+# .github/workflows/guardrails.yml (excerpt)
+permissions:
+  security-events: write   # required to upload SARIF results
+steps:
+- run: python -m ai_agent_guardrails scan-dir ./prompts --sarif > report.sarif
+  continue-on-error: true   # exit 1 means findings; still upload them
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: report.sarif
+```
+
+One rule per injection signal (`prompt-injection/<signal>`) and PII
+kind (`pii/<kind>`), one result per occurrence at its real line and
+column, fingerprints that stay stable when lines move but never
+collapse distinct occurrences, and the same never-echo-secrets rule
+as every other report — no snippets, no line hashes, and a
+secret-shaped file name is redacted in the report. In Python:
+`to_sarif(scan_directory(path))` returns the SARIF log as a dict.
+
 ## Roadmap
 
-- v0.5: SARIF output for GitHub code scanning
+- v0.6: verify the SARIF upload in a real GitHub Security tab, then
+  drop the experimental label
 
 ## License
 
