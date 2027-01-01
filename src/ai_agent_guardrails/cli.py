@@ -119,7 +119,8 @@ def _cmd_scan_dir(args: argparse.Namespace, stdout: TextIO) -> int:
         extensions = [p.strip() for p in args.ext.split(",") if p.strip()]
     try:
         result = scan_directory(args.path, extensions=extensions,
-                                max_files=args.max_files)
+                                max_files=args.max_files,
+                                max_bytes=args.max_bytes)
     except ValueError as exc:
         raise _InputError(str(exc))
     if args.write_baseline:
@@ -258,6 +259,10 @@ def _build_parser() -> argparse.ArgumentParser:
                           "yml,toml,ini,cfg)")
     scan_dir.add_argument("--max-files", type=int, default=1000,
                           help="stop after this many files (default 1000)")
+    scan_dir.add_argument("--max-bytes", type=int, default=1_000_000,
+                          help="skip files larger than this many bytes "
+                               "(default 1000000); skipped files make "
+                               "the SARIF run incomplete")
     report = scan_dir.add_mutually_exclusive_group()
     report.add_argument("--json", action="store_true",
                         help="print a JSON report")

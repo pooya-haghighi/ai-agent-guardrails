@@ -13,7 +13,7 @@ from .pii import RedactionResult, redact_pii
 from .sarif import to_sarif
 from .tool_guard import ToolCallResult, check_tool_call
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "DirScanResult",

@@ -47,9 +47,12 @@ def _fingerprint(rule_id: str, path: str, occurrence: int) -> str:
     # Occurrence index (not line number) keeps the fingerprint stable
     # when lines are inserted above a finding, while distinct
     # occurrences of the same rule in one file stay distinct. The
-    # digest covers only rule, path and index — never file content.
+    # digest covers only rule, the REDACTED path and index — never
+    # file content and never a secret-shaped file name, so the hash
+    # cannot be used to guess one.
     digest = hashlib.sha256(
-        f"{rule_id}\n{path}\n{occurrence}".encode("utf-8"))
+        f"{rule_id}\n{redact_pii(path).text}\n{occurrence}"
+        .encode("utf-8"))
     return digest.hexdigest()[:32]
 
 
@@ -73,8 +76,21 @@ def _result(rule_id, level, message, path, line, column, occurrence,
     }
 
 
-def to_sarif(result, *, tool_version: str | None = None) -> dict:
-    """Convert a ``DirScanResult`` into a SARIF 2.1.0 log (a dict)."""
+MAX_RESULTS = 10_000
+
+
+def to_sarif(result, *, tool_version: str | None = None,
+             max_results: int = MAX_RESULTS) -> dict:
+    """Convert a ``DirScanResult`` into a SARIF 2.1.0 log (a dict).
+
+    The run is labelled with its own completeness: ``complete`` is
+    false when files were skipped (oversized, unreadable, symlink,
+    file limit, …) or results were capped, and
+    ``invocations[0].executionSuccessful`` mirrors it. A partial
+    report must never be uploaded as if it were a full scan —
+    uploading one would close code-scanning alerts for files that
+    were not actually scanned.
+    """
     rules: dict[str, dict] = {}
     results: list[dict] = []
     occurrences: dict[tuple[str, str], int] = {}
@@ -166,6 +182,15 @@ def to_sarif(result, *, tool_version: str | None = None) -> dict:
             if kind not in located_kinds:
                 pii_result(flagged, kind, count, 1, 1)
 
+    total_results = len(results)
+    truncated = total_results > max_results
+    if truncated:
+        results = results[:max_results]
+    skipped_reasons: dict[str, int] = {}
+    for _path, reason in getattr(result, "skipped", []):
+        skipped_reasons[reason] = skipped_reasons.get(reason, 0) + 1
+    complete = not skipped_reasons and not truncated
+
     driver: dict = {
         "name": "ai-agent-guardrails",
         "informationUri": _INFORMATION_URI,
@@ -178,6 +203,15 @@ def to_sarif(result, *, tool_version: str | None = None) -> dict:
         "version": "2.1.0",
         "runs": [{
             "tool": {"driver": driver},
+            "invocations": [{"executionSuccessful": complete}],
             "results": results,
+            "properties": {
+                "complete": complete,
+                "filesScanned": getattr(result, "files_scanned", 0),
+                "filesSkipped": len(getattr(result, "skipped", [])),
+                "skippedReasons": skipped_reasons,
+                "resultsTruncated": truncated,
+                "totalResults": total_results,
+            },
         }],
     }
