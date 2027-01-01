@@ -1,0 +1,185 @@
+name: ai-agent-guardrails scan
+description: >-
+  Scan a folder of prompt/log files for prompt-injection signals and
+  PII/secrets (English + Persian), emit SARIF 2.1.0, and optionally
+  upload it to GitHub code scanning. Zero dependencies, no API key.
+  The report is uploaded only when it is complete and valid: a tool
+  error or a partial scan never uploads, so it cannot close existing
+  code-scanning alerts. Exit 1 means findings, exit 2 means the tool
+  itself failed; the original code is re-raised after any upload.
+author: Pooya Haghighi
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: >-
+      Folder to scan, relative to the checked-out repo. Must resolve
+      inside the workspace; absolute paths and ".." escapes are
+      rejected.
+    required: false
+    default: '.'
+  fail-on:
+    description: >-
+      Lowest finding level that fails the step:
+      low, medium, high, or never.
+    required: false
+    default: medium
+  sarif-file:
+    description: >-
+      Where to write the SARIF report, relative to the workspace.
+    required: false
+    default: guardrails.sarif
+  upload-sarif:
+    description: >-
+      Set to 'true' to upload the report to GitHub code scanning.
+      The calling workflow must grant `security-events: write`.
+      Upload happens only for a complete, valid report.
+    required: false
+    default: 'false'
+  category:
+    description: >-
+      Code-scanning category for the upload. Use a distinct category
+      for test/fixture scans so they never close real alerts.
+    required: false
+    default: ai-agent-guardrails
+  max-files:
+    description: Maximum files to scan before the run is incomplete.
+    required: false
+    default: '10000'
+  max-bytes:
+    description: >-
+      Skip files larger than this many bytes. Skipped files make the
+      report incomplete and block the upload.
+    required: false
+    default: '1000000'
+
+outputs:
+  sarif-file:
+    description: Path of the SARIF report that was written.
+    value: ${{ steps.scan.outputs.sarif-file }}
+  exit-code:
+    description: 'Scanner exit code: 0 clean, 1 findings, 2 tool/input error.'
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-valid:
+    description: >-
+      'true' only when a complete, valid SARIF report was written.
+    value: ${{ steps.scan.outputs.sarif-valid }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: '3.12'
+    - id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_MAX_FILES: ${{ inputs.max-files }}
+        INPUT_MAX_BYTES: ${{ inputs.max-bytes }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set +e
+        # Containment + input validation, then scan to a temp file.
+        # Inputs arrive via env only (no inputs interpolation into
+        # the shell), so a crafted path cannot inject commands.
+        resolved_paths="$(python3 - <<'PYEOF'
+        import os, sys
+        workspace = os.path.realpath(os.environ["GITHUB_WORKSPACE"])
+        def contained(value, label):
+            if os.path.isabs(value):
+                print(f"::error::{label} must be relative to the workspace", file=sys.stderr)
+                sys.exit(2)
+            resolved = os.path.realpath(os.path.join(workspace, value))
+            if resolved != workspace and not resolved.startswith(workspace + os.sep):
+                print(f"::error::{label} escapes the workspace", file=sys.stderr)
+                sys.exit(2)
+            return resolved
+        scan_dir = contained(os.environ["INPUT_PATH"], "path")
+        sarif_out = contained(os.environ["INPUT_SARIF_FILE"], "sarif-file")
+        if os.environ["INPUT_FAIL_ON"] not in ("low", "medium", "high", "never"):
+            print("::error::fail-on must be low, medium, high or never", file=sys.stderr)
+            sys.exit(2)
+        for name in ("INPUT_MAX_FILES", "INPUT_MAX_BYTES"):
+            value = os.environ[name]
+            if not value.isdigit() or int(value) < 1:
+                print(f"::error::{name} must be a positive integer", file=sys.stderr)
+                sys.exit(2)
+        for value in (os.environ["INPUT_PATH"], os.environ["INPUT_SARIF_FILE"]):
+            if "\n" in value or "\r" in value:
+                print("::error::paths must not contain newlines", file=sys.stderr)
+                sys.exit(2)
+        print(scan_dir)
+        print(sarif_out)
+        PYEOF
+        )"
+        code=$?
+        GUARDRAILS_SCAN_DIR="$(printf '%s\n' "$resolved_paths" | sed -n '1p')"
+        GUARDRAILS_SARIF_OUT="$(printf '%s\n' "$resolved_paths" | sed -n '2p')"
+        valid=false
+        if [ "$code" -eq 0 ]; then
+          tmp_sarif="$(mktemp)"
+          PYTHONPATH="$ACTION_PATH/src" python3 -m ai_agent_guardrails \
+            scan-dir "$GUARDRAILS_SCAN_DIR" \
+            --fail-on "$INPUT_FAIL_ON" \
+            --max-files "$INPUT_MAX_FILES" \
+            --max-bytes "$INPUT_MAX_BYTES" \
+            --sarif > "$tmp_sarif"
+          code=$?
+          if [ "$code" -eq 0 ] || [ "$code" -eq 1 ]; then
+            # Upload gate: the report must parse as SARIF 2.1.0 and be
+            # labelled complete (no skipped files, no capped results).
+            # Anything else is kept on disk for debugging but is never
+            # uploaded, so it cannot close existing alerts.
+            TMP_SARIF="$tmp_sarif" python3 - <<'PYEOF'
+        import json, os, sys
+        try:
+            with open(os.environ["TMP_SARIF"], encoding="utf-8") as fh:
+                report = json.load(fh)
+            run = report["runs"][0]
+            assert report["version"] == "2.1.0"
+            assert isinstance(run["results"], list)
+            assert run["properties"]["complete"] is True
+            assert run["invocations"][0]["executionSuccessful"] is True
+        except Exception:
+            sys.exit(1)
+        PYEOF
+            if [ "$?" -eq 0 ]; then
+              valid=true
+            else
+              echo "::warning::ai-agent-guardrails report is incomplete or invalid; it will NOT be uploaded (uploading a partial report could close real alerts)."
+            fi
+            mkdir -p "$(dirname "$GUARDRAILS_SARIF_OUT")"
+            cp "$tmp_sarif" "$GUARDRAILS_SARIF_OUT"
+          else
+            echo "::error::ai-agent-guardrails tool error (exit $code); no report uploaded."
+          fi
+          rm -f "$tmp_sarif"
+        fi
+        echo "sarif-file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "sarif-valid=$valid" >> "$GITHUB_OUTPUT"
+        if [ "$code" -eq 1 ]; then
+          echo "::warning::ai-agent-guardrails found findings at or above '$INPUT_FAIL_ON' in '$INPUT_PATH'"
+        fi
+        # Do not fail here: the upload step must still run for a valid
+        # report with findings. The final gate re-raises this code.
+        exit 0
+    - if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-valid == 'true'
+      uses: github/codeql-action/upload-sarif@28deaeda66b76a05916b6923827895f2b14ab387 # v3.28.16
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: ${{ inputs.category }}
+    - name: Re-raise scanner exit code
+      if: always()
+      shell: bash
+      env:
+        SCAN_EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+      run: |
+        # 0 clean, 1 findings, 2 tool/input error — kept distinct and
+        # returned only after the upload step had its chance to run.
+        exit "${SCAN_EXIT_CODE:-2}"

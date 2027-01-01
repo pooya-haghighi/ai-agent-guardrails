@@ -180,10 +180,65 @@ limit: a baseline is a review record, not a security boundary —
 anyone who can edit it can hide findings, so keep it in code
 review like any other config, and re-review it when it grows.
 
+## GitHub Action (v0.7)
+
+Use it in your own CI with one step — no install, no API key:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write   # only needed when upload-sarif is true
+
+steps:
+  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+    with:
+      persist-credentials: false
+  - uses: pooya-haghighi/ai-agent-guardrails@v0.7.0
+    with:
+      path: ./prompts        # folder to scan
+      fail-on: medium        # low | medium | high | never
+      upload-sarif: 'true'   # send findings to the Security tab
+```
+
+Inputs: `path`, `fail-on`, `sarif-file`, `upload-sarif`, `category`,
+`max-files`, `max-bytes`. Outputs: `sarif-file`, `exit-code`
+(0 clean, 1 findings, 2 tool/input error — kept distinct) and
+`sarif-valid`. Safety shape, each point locked by a test:
+
+- The report uploads **only when complete and valid**. A tool error,
+  skipped files (oversized, unreadable, symlink, file limit) or a
+  capped result list make the run incomplete (`complete: false` in
+  the SARIF itself) and block the upload, so a partial report can
+  never close existing code-scanning alerts.
+- The scanner's exit code is re-raised **after** the upload step, so
+  findings still fail the job once they are safely uploaded.
+- `path` and `sarif-file` must resolve inside the workspace;
+  absolute paths, `..` escapes and symlinks out are rejected.
+  Inputs reach the shell through environment variables, never string
+  interpolation, so a crafted path cannot inject shell commands.
+- No secret or private text goes into the report: messages name only
+  the signal/kind, secret-shaped file names are redacted in the URI
+  and in fingerprints, and no snippet is emitted.
+- External actions are pinned by full commit SHA. Grant only
+  `contents: read` plus `security-events: write` when uploading,
+  check out with `persist-credentials: false`, and never run this on
+  unreviewed code with write permissions (e.g. `pull_request_target`
+  checking out a fork head).
+- Fixture/test scans should use their own `category` (this repo's
+  manual `sarif-self-test` uses `ai-agent-guardrails-self-test`) so
+  test alerts never close real ones, and vice versa.
+
+Honest limit: the Security-tab display is **not yet verified**. It
+will be checked by this repo's manual `sarif-self-test` workflow
+against a labelled fake fixture (`examples/sarif-fixture/`, fake
+`example.com` address, no key-shaped text) after release; until a
+real run shows the alert in the Security tab, treat the upload path
+as experimental.
+
 ## Roadmap
 
-- v0.7: verify the SARIF upload in a real GitHub Security tab, then
-  drop the experimental label
+- v0.8: pre-commit hook entry point, then a measured false-positive
+  report on a public prompt corpus
 
 ## License
 
