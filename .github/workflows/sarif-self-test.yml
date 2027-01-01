@@ -1,0 +1,33 @@
+name: sarif-self-test
+
+# Manual only. This scans examples/sarif-fixture, which contains a
+# deliberately flagged (fake) prompt, and uploads the SARIF report so
+# the GitHub Security-tab integration can be verified end to end.
+# It must never run on push/pull_request: the fixture would create
+# code-scanning alerts on every commit.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  sarif-self-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./
+        with:
+          path: examples/sarif-fixture
+          # The fixture is flagged on purpose; this run verifies the
+          # upload, it is not a quality gate.
+          fail-on: never
+          sarif-file: guardrails-self-test.sarif
+          upload-sarif: 'true'
+          # Separate, stable category: fixture alerts can never
+          # close (or be closed by) real ai-agent-guardrails alerts.
+          category: ai-agent-guardrails-self-test
